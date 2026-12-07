@@ -5,6 +5,10 @@ class Task {
   final String title;
   final DateTime createdAt;
   final DateTime? completedAt;
+  final DateTime? dueAt;
+
+  /// Minutes before [dueAt] to notify (0 = at the deadline). Null = no reminder.
+  final int? reminderMinutes;
   final List<Subtask> subtasks;
 
   const Task({
@@ -12,10 +16,21 @@ class Task {
     required this.title,
     required this.createdAt,
     this.completedAt,
+    this.dueAt,
+    this.reminderMinutes,
     this.subtasks = const [],
   });
 
   bool get isCompleted => completedAt != null;
+
+  bool get isOverdue =>
+      !isCompleted && dueAt != null && dueAt!.isBefore(DateTime.now());
+
+  /// When the reminder notification should fire, or null if none is set.
+  DateTime? get reminderAt {
+    if (dueAt == null || reminderMinutes == null) return null;
+    return dueAt!.subtract(Duration(minutes: reminderMinutes!));
+  }
 
   int get doneCount => subtasks.where((s) => s.isDone).length;
 
@@ -29,14 +44,16 @@ class Task {
     Map<String, Object?> map, {
     List<Subtask> subtasks = const [],
   }) {
-    final completed = map['completed_at'] as int?;
+    DateTime? ts(Object? v) =>
+        v == null ? null : DateTime.fromMillisecondsSinceEpoch(v as int);
+
     return Task(
       id: map['id'] as int,
       title: map['title'] as String,
       createdAt: DateTime.fromMillisecondsSinceEpoch(map['created_at'] as int),
-      completedAt: completed == null
-          ? null
-          : DateTime.fromMillisecondsSinceEpoch(completed),
+      completedAt: ts(map['completed_at']),
+      dueAt: ts(map['due_at']),
+      reminderMinutes: map['reminder_minutes'] as int?,
       subtasks: subtasks,
     );
   }

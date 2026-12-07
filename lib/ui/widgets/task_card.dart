@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/models/task.dart';
+import '../../logic/due_format.dart';
 import '../../logic/task_provider.dart';
 import '../task_detail_screen.dart';
 import 'dialogs.dart';
@@ -44,6 +45,25 @@ class TaskCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(subtitle, style: theme.textTheme.bodySmall),
+                    if (task.dueAt != null && !task.isCompleted) ...[
+                      const SizedBox(height: 4),
+                      Row(
+                        children: [
+                          Icon(
+                            task.isOverdue ? Icons.warning_amber_rounded : Icons.schedule,
+                            size: 14,
+                            color: task.isOverdue ? theme.colorScheme.error : null,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            relativeDue(task.dueAt!),
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: task.isOverdue ? theme.colorScheme.error : null,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                     const SizedBox(height: 8),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(4),

@@ -3,7 +3,9 @@ import 'package:provider/provider.dart';
 
 import '../data/models/subtask.dart';
 import '../data/models/task.dart';
+import '../logic/due_format.dart';
 import '../logic/task_provider.dart';
+import 'widgets/deadline_dialog.dart';
 import 'widgets/dialogs.dart';
 
 class TaskDetailScreen extends StatefulWidget {
@@ -61,6 +63,32 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     if (title != null) await provider.renameSubtask(s.id!, title);
   }
 
+  Future<void> _editDeadline(Task task) async {
+    final provider = context.read<TaskProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final choice = await showDeadlineDialog(
+      context,
+      initialDue: task.dueAt,
+      initialReminder: task.reminderMinutes,
+      remindersSupported: provider.remindersSupported,
+    );
+    if (choice == null) return;
+    final ok = await provider.setDeadline(
+      task.id!,
+      choice.dueAt,
+      choice.reminderMinutes,
+    );
+    if (!ok) {
+      messenger.showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Notifications are turned off for this app, so the reminder will not appear.',
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<TaskProvider>();
@@ -92,6 +120,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       body: Column(
         children: [
           _ProgressHeader(task: task),
+          _DeadlineTile(task: task, onTap: () => _editDeadline(task)),
           Expanded(child: _buildSteps(context, provider, task)),
           _AddStepBar(
             controller: _controller,
@@ -243,6 +272,45 @@ class _AddStepBar extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DeadlineTile extends StatelessWidget {
+  const _DeadlineTile({required this.task, required this.onTap});
+
+  final Task task;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final loc = MaterialLocalizations.of(context);
+    final due = task.dueAt;
+    final color = task.isOverdue ? theme.colorScheme.error : null;
+
+    String title;
+    String? subtitle;
+    if (due == null) {
+      title = 'Set a deadline';
+    } else {
+      final time = loc.formatTimeOfDay(TimeOfDay.fromDateTime(due));
+      title = '${loc.formatMediumDate(due)}, $time';
+      final parts = <String>[];
+      if (!task.isCompleted) parts.add(relativeDue(due));
+      if (task.reminderMinutes != null) {
+        parts.add('Reminder: ${reminderLabel(task.reminderMinutes).toLowerCase()}');
+      }
+      subtitle = parts.isEmpty ? null : parts.join(' | ');
+    }
+
+    return ListTile(
+      dense: true,
+      leading: Icon(due == null ? Icons.event_outlined : Icons.event, color: color),
+      title: Text(title, style: TextStyle(color: color)),
+      subtitle: subtitle == null ? null : Text(subtitle, style: TextStyle(color: color)),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
     );
   }
 }

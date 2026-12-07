@@ -11,7 +11,7 @@ Future<void> main() async {
   await initDatabaseFactory();
   runApp(
     ChangeNotifierProvider(
-      create: (_) => TaskProvider(TaskRepository())..load(),
+      create: (_) => TaskProvider(TaskRepository())..init(),
       child: const AntiProcrastinationApp(),
     ),
   );

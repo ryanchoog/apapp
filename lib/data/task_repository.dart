@@ -40,6 +40,24 @@ class TaskRepository {
     await db.update('tasks', {'title': title}, where: 'id = ?', whereArgs: [id]);
   }
 
+  /// Pass a null [dueAt] to clear the deadline (and its reminder).
+  Future<void> setTaskDeadline(
+    int id,
+    DateTime? dueAt,
+    int? reminderMinutes,
+  ) async {
+    final db = await _helper.database;
+    await db.update(
+      'tasks',
+      {
+        'due_at': dueAt?.millisecondsSinceEpoch,
+        'reminder_minutes': dueAt == null ? null : reminderMinutes,
+      },
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
   /// Subtasks are removed automatically (ON DELETE CASCADE).
   Future<void> deleteTask(int id) async {
     final db = await _helper.database;
