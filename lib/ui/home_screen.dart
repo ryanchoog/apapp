@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../logic/reward_store.dart';
+import '../logic/streak_store.dart';
 import '../logic/task_provider.dart';
 import 'create_task_screen.dart';
 import 'widgets/task_card.dart';
@@ -13,7 +15,41 @@ class HomeScreen extends StatelessWidget {
     final provider = context.watch<TaskProvider>();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('My Tasks')),
+      appBar: AppBar(
+        title: const Text('My Tasks'),
+        actions: [
+          Consumer<StreakStore>(
+            builder: (_, streaks, __) => Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: Tooltip(
+                message: 'Day streak',
+                child: Row(
+                  children: [
+                    const Icon(Icons.local_fire_department, size: 18),
+                    const SizedBox(width: 4),
+                    Text('${streaks.info.current}'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          Consumer<RewardStore>(
+            builder: (_, rewards, __) => Padding(
+              padding: const EdgeInsets.only(right: 16),
+              child: Tooltip(
+                message: 'Snooze tokens',
+                child: Row(
+                  children: [
+                    const Icon(Icons.snooze, size: 18),
+                    const SizedBox(width: 4),
+                    Text('${rewards.tokens}'),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: _buildBody(context, provider),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => Navigator.of(context).push(

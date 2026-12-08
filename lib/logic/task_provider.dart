@@ -1,17 +1,25 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../data/models/task.dart';
 import '../data/task_repository.dart';
 import 'due_format.dart';
 import 'notification_service.dart';
+import 'reward_store.dart';
+import 'snooze_rules.dart';
+import 'streak_store.dart';
 
 /// Business Logic Layer: holds app state and coordinates the repository
 /// and the reminder notifications.
 class TaskProvider extends ChangeNotifier {
-  TaskProvider(this._repo, [NotificationService? notifications])
+  TaskProvider(this._repo, this._rewards, this._streaks,
+      [NotificationService? notifications])
       : _notifications = notifications ?? NotificationService.instance;
 
   final TaskRepository _repo;
+  final RewardStore _rewards;
+  final StreakStore _streaks;
   final NotificationService _notifications;
 
   List<Task> _tasks = [];
@@ -44,8 +52,28 @@ class TaskProvider extends ChangeNotifier {
     return null;
   }
 
+  Timer? _clock;
+
+  /// "Due in 2 hours" and the overdue state depend on the current time, so
+  /// nudge the screens to redraw regularly. Skipped when no unfinished task
+  /// has a deadline, so an idle app does no work.
+  void _startClock() {
+    _clock ??= Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_tasks.any((t) => !t.isCompleted && t.dueAt != null)) {
+        notifyListeners();
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _clock?.cancel();
+    super.dispose();
+  }
+
   /// Call once at startup.
   Future<void> init() async {
+    _startClock();
     await _notifications.init();
     await load();
     // Re-arm reminders (covers app updates and cleared notification state).
@@ -117,6 +145,7 @@ class TaskProvider extends ChangeNotifier {
   /// Only used for tasks that have no subtasks.
   Future<void> setTaskCompleted(int id, bool done) async {
     await _repo.setTaskCompleted(id, done);
+    if (done) await _streaks.recordActivity();
     await load();
     await _syncReminder(id);
   }
@@ -132,6 +161,24 @@ class TaskProvider extends ChangeNotifier {
     await load();
     await _syncReminder(id);
     return permitted;
+  }
+
+  /// FR6: spends [tokens] snooze tokens to push the deadline back.
+  /// Returns false if the task cannot be snoozed or the balance is too low.
+  Future<bool> snoozeTask(int taskId, int tokens) async {
+    final task = taskById(taskId);
+    if (task == null || task.dueAt == null || task.isCompleted || tokens < 1) {
+      return false;
+    }
+    final newDue = snoozedDeadline(task.dueAt!, DateTime.now(), tokens);
+    final ok = await _rewards.spendForExtension(
+      taskId: taskId,
+      tokens: tokens,
+      newDueAt: newDue,
+    );
+    await load();
+    await _syncReminder(taskId);
+    return ok;
   }
 
   // ---- Subtasks ----
@@ -150,6 +197,7 @@ class TaskProvider extends ChangeNotifier {
 
   Future<void> setSubtaskDone(int taskId, int subtaskId, bool done) async {
     await _repo.setSubtaskDone(subtaskId, done);
+    if (done) await _streaks.recordActivity();
     await _repo.syncTaskCompletion(taskId);
     await load();
     await _syncReminder(taskId);

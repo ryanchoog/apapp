@@ -7,11 +7,13 @@ class DatabaseHelper {
   static final DatabaseHelper instance = DatabaseHelper._();
 
   static const _dbName = 'anti_procrastination.db';
-  static const _dbVersion = 2;
+  static const _dbVersion = 4;
 
-  Database? _db;
+  // Cache the *future*, so two callers that ask at the same moment
+  // (e.g. tasks and tokens loading at startup) share one open call.
+  Future<Database>? _opening;
 
-  Future<Database> get database async => _db ??= await _open();
+  Future<Database> get database => _opening ??= _open();
 
   Future<Database> _open() async {
     final path = join(await getDatabasesPath(), _dbName);
@@ -46,6 +48,38 @@ class DatabaseHelper {
       )
     ''');
     await db.execute('CREATE INDEX idx_subtasks_task ON subtasks (task_id)');
+    await _createRewardTables(db);
+    await _createActivityTable(db);
+  }
+
+  /// Iteration 4: one row per calendar day the user was active (streaks).
+  Future<void> _createActivityTable(Database db) async {
+    await db.execute('''
+      CREATE TABLE activity_days (
+        day      INTEGER PRIMARY KEY,
+        first_at INTEGER NOT NULL
+      )
+    ''');
+  }
+
+  /// Iteration 3: Pomodoro history and the snooze-token balance.
+  Future<void> _createRewardTables(Database db) async {
+    await db.execute('''
+      CREATE TABLE pomodoro_sessions (
+        id               INTEGER PRIMARY KEY AUTOINCREMENT,
+        task_id          INTEGER,
+        completed_at     INTEGER NOT NULL,
+        duration_minutes INTEGER NOT NULL,
+        FOREIGN KEY (task_id) REFERENCES tasks (id) ON DELETE SET NULL
+      )
+    ''');
+    // Small key/value table for counters (snooze tokens now, streaks later).
+    await db.execute('''
+      CREATE TABLE app_state (
+        key       TEXT PRIMARY KEY,
+        int_value INTEGER NOT NULL
+      )
+    ''');
   }
 
   /// Migrations keep existing user data when the schema changes.
@@ -53,6 +87,12 @@ class DatabaseHelper {
     if (oldVersion < 2) {
       await db.execute('ALTER TABLE tasks ADD COLUMN due_at INTEGER');
       await db.execute('ALTER TABLE tasks ADD COLUMN reminder_minutes INTEGER');
+    }
+    if (oldVersion < 3) {
+      await _createRewardTables(db);
+    }
+    if (oldVersion < 4) {
+      await _createActivityTable(db);
     }
   }
 }
