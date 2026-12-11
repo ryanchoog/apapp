@@ -9,12 +9,13 @@ class NotificationService {
 
   Future<bool> requestPermission() async => false;
 
-  Future<void> scheduleReminder({
+  Future<bool> scheduleReminder({
     required int id,
     required String title,
     required String body,
     required DateTime when,
-  }) async {}
+  }) async =>
+      false;
 
   Future<void> cancel(int id) async {}
 }

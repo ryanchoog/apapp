@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../data/models/task.dart';
+import '../../data/models/task_category.dart';
 import '../../logic/due_format.dart';
 import '../../logic/task_provider.dart';
 import '../task_detail_screen.dart';
@@ -15,9 +16,12 @@ class TaskCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final subtitle = task.subtasks.isEmpty
+    final progressText = task.subtasks.isEmpty
         ? 'No steps yet - tap to break it down'
         : '${task.doneCount} of ${task.subtasks.length} steps done';
+    final subtitle = task.category == TaskCategory.general
+        ? progressText
+        : '${task.category.label} | $progressText';
 
     return Card(
       margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

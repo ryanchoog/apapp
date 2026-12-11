@@ -21,6 +21,7 @@ class PomodoroScreen extends StatefulWidget {
 
 class _PomodoroScreenState extends State<PomodoroScreen> {
   int? _selectedTaskId;
+  int? _selectedSubtaskId;
   StreamSubscription<String>? _sub;
 
   @override
@@ -77,7 +78,10 @@ class _PomodoroScreenState extends State<PomodoroScreen> {
         if (!mounted) return;
         final id = context.read<NavigationProvider>().takePendingFocusTask();
         if (id != null && !context.read<PomodoroProvider>().isActive) {
-          setState(() => _selectedTaskId = id);
+          setState(() {
+            _selectedTaskId = id;
+            _selectedSubtaskId = null;
+          });
         }
       });
     }
@@ -92,6 +96,12 @@ class _PomodoroScreenState extends State<PomodoroScreen> {
     final shownTaskId = active ? pomodoro.taskId : _selectedTaskId;
     final dropdownValue =
         activeTasks.any((t) => t.id == shownTaskId) ? shownTaskId : null;
+    final selectedTask = dropdownValue == null ? null : tasks.taskById(dropdownValue);
+    final openSteps =
+        selectedTask?.subtasks.where((s) => !s.isDone).toList() ?? const [];
+    final shownSubtaskId = active ? pomodoro.subtaskId : _selectedSubtaskId;
+    final subtaskValue =
+        openSteps.any((s) => s.id == shownSubtaskId) ? shownSubtaskId : null;
 
     final label = switch (phase) {
       PomodoroPhase.idle => 'Ready to focus',
@@ -171,16 +181,51 @@ class _PomodoroScreenState extends State<PomodoroScreen> {
                     ],
                     onChanged: active
                         ? null
-                        : (v) => setState(() => _selectedTaskId = v),
+                        : (v) => setState(() {
+                              _selectedTaskId = v;
+                              _selectedSubtaskId = null;
+                            }),
                   ),
                 ),
               ),
+              if (openSteps.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Step (optional)',
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  ),
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<int?>(
+                      isExpanded: true,
+                      value: subtaskValue,
+                      items: [
+                        const DropdownMenuItem<int?>(
+                          value: null,
+                          child: Text('Whole task'),
+                        ),
+                        for (final s in openSteps)
+                          DropdownMenuItem<int?>(
+                            value: s.id,
+                            child: Text(s.title, overflow: TextOverflow.ellipsis),
+                          ),
+                      ],
+                      onChanged: active
+                          ? null
+                          : (v) => setState(() => _selectedSubtaskId = v),
+                    ),
+                  ),
+                ),
+              ],
               const SizedBox(height: 24),
-              _buildControls(pomodoro, dropdownValue),
+              _buildControls(pomodoro, dropdownValue, subtaskValue),
               const SizedBox(height: 24),
               Text(
                 'Finish a full focus session to earn 1 snooze token. '
-                'Each token adds ${describeExtension(1)} to a task deadline.',
+                'Tokens buy extra time on your personal target (${describeExtension(1)} costs 1 token at first). '
+                'Your timer is saved, so it survives closing the app. '
+                'Alerts depend on your device settings and may be delayed.',
                 textAlign: TextAlign.center,
                 style: theme.textTheme.bodySmall,
               ),
@@ -201,14 +246,14 @@ class _PomodoroScreenState extends State<PomodoroScreen> {
     );
   }
 
-  Widget _buildControls(PomodoroProvider pomodoro, int? taskId) {
+  Widget _buildControls(PomodoroProvider pomodoro, int? taskId, int? subtaskId) {
     final phase = pomodoro.phase;
 
     if (!pomodoro.isActive) {
       return SizedBox(
         width: double.infinity,
         child: FilledButton.icon(
-          onPressed: () => pomodoro.startFocus(taskId: taskId),
+          onPressed: () => pomodoro.startFocus(taskId: taskId, subtaskId: subtaskId),
           icon: const Icon(Icons.play_arrow),
           label: Text('Start focus (${formatClock(pomodoro.focusLength)})'),
         ),

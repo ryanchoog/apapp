@@ -73,13 +73,16 @@ class NotificationService {
 
   /// Schedules (or replaces) the reminder with this [id]. The task id is used
   /// as the notification id, so each task has at most one pending reminder.
-  Future<void> scheduleReminder({
+  ///
+  /// Returns true if the reminder was scheduled, false if it could not be
+  /// (notifications unavailable or the platform refused).
+  Future<bool> scheduleReminder({
     required int id,
     required String title,
     required String body,
     required DateTime when,
   }) async {
-    if (!_ready) return;
+    if (!_ready) return false;
     try {
       await _plugin.zonedSchedule(
         id,
@@ -104,8 +107,10 @@ class NotificationService {
         uiLocalNotificationDateInterpretation:
             UILocalNotificationDateInterpretation.absoluteTime,
       );
+      return true;
     } catch (e) {
       debugPrint('Scheduling reminder failed: $e');
+      return false;
     }
   }
 

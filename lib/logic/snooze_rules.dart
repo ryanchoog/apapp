@@ -1,16 +1,6 @@
-/// How much extra time one snooze token buys (FR6). Change this one number
-/// to tune the reward.
+/// How much extra time one snooze token buys (FR6): the base rate. A first
+/// snooze costs 1 token per hour; later snoozes cost more (see snooze_planner).
 const int snoozeMinutesPerToken = 60;
-
-/// The most tokens that can be spent in one snooze.
-const int maxTokensPerSnooze = 8;
-
-/// New deadline after spending [tokens]. An overdue task is extended from
-/// [now], otherwise snoozing it would leave it overdue.
-DateTime snoozedDeadline(DateTime due, DateTime now, int tokens) {
-  final base = due.isAfter(now) ? due : now;
-  return base.add(Duration(minutes: snoozeMinutesPerToken * tokens));
-}
 
 /// "1 hour", "3 hours", or minutes if the rate is not a whole hour.
 String describeExtension(int tokens) {

@@ -1,14 +1,29 @@
 import 'subtask.dart';
+import 'task_category.dart';
 
 class Task {
   final int? id;
   final String title;
   final DateTime createdAt;
   final DateTime? completedAt;
+
+  /// The OFFICIAL deadline (the real submission time). Reward snoozes never
+  /// change it; only an explicit deadline edit does.
   final DateTime? dueAt;
+
+  /// The student's own goal for finishing, never later than [dueAt]. Null
+  /// means no separate target has been set.
+  final DateTime? targetAt;
 
   /// Minutes before [dueAt] to notify (0 = at the deadline). Null = no reminder.
   final int? reminderMinutes;
+
+  /// Optional free-text notes about the task.
+  final String? description;
+  final TaskCategory category;
+
+  /// Null when the student did not choose a difficulty.
+  final Difficulty? difficulty;
   final List<Subtask> subtasks;
 
   const Task({
@@ -17,7 +32,11 @@ class Task {
     required this.createdAt,
     this.completedAt,
     this.dueAt,
+    this.targetAt,
     this.reminderMinutes,
+    this.description,
+    this.category = TaskCategory.general,
+    this.difficulty,
     this.subtasks = const [],
   });
 
@@ -53,7 +72,11 @@ class Task {
       createdAt: DateTime.fromMillisecondsSinceEpoch(map['created_at'] as int),
       completedAt: ts(map['completed_at']),
       dueAt: ts(map['due_at']),
+      targetAt: ts(map['target_at']),
       reminderMinutes: map['reminder_minutes'] as int?,
+      description: map['description'] as String?,
+      category: TaskCategory.fromId(map['category'] as String?),
+      difficulty: Difficulty.fromId(map['difficulty'] as String?),
       subtasks: subtasks,
     );
   }

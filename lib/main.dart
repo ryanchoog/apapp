@@ -28,7 +28,11 @@ Future<void> main() async {
         ChangeNotifierProvider(
           create: (_) => TaskProvider(TaskRepository(), rewards, streaks)..init(),
         ),
-        ChangeNotifierProvider(create: (_) => PomodoroProvider(rewards, streaks)),
+        ChangeNotifierProvider(
+          create: (_) => PomodoroProvider(rewards, streaks)
+            ..init()
+            ..attachLifecycleObserver(),
+        ),
         ChangeNotifierProvider(create: (_) => NavigationProvider()),
       ],
       child: const AntiProcrastinationApp(),

@@ -1,6 +1,7 @@
 import 'database_helper.dart';
 import 'models/subtask.dart';
 import 'models/task.dart';
+import 'models/task_category.dart';
 
 /// All SQL lives here so the UI and logic layers never touch the database.
 class TaskRepository {
@@ -27,12 +28,58 @@ class TaskRepository {
         .toList();
   }
 
-  Future<int> insertTask(String title) async {
+  Future<int> insertTask(
+    String title, {
+    String? description,
+    TaskCategory category = TaskCategory.general,
+    Difficulty? difficulty,
+  }) async {
     final db = await _helper.database;
-    return db.insert('tasks', {
+    return db.insert('tasks', _taskRow(title, description, category, difficulty));
+  }
+
+  /// Saves a task and its steps in one transaction: either everything is
+  /// stored or, if any step fails, nothing is.
+  Future<int> createTaskWithSubtasks({
+    required String title,
+    String? description,
+    TaskCategory category = TaskCategory.general,
+    Difficulty? difficulty,
+    List<NewSubtask> subtasks = const [],
+  }) async {
+    final db = await _helper.database;
+    return db.transaction<int>((txn) async {
+      final taskId = await txn.insert(
+        'tasks',
+        _taskRow(title, description, category, difficulty),
+      );
+      for (var i = 0; i < subtasks.length; i++) {
+        await txn.insert('subtasks', {
+          'task_id': taskId,
+          'title': subtasks[i].title,
+          'is_done': 0,
+          'position': i,
+          'estimated_minutes': subtasks[i].estimatedMinutes,
+        });
+      }
+      return taskId;
+    });
+  }
+
+  Map<String, Object?> _taskRow(
+    String title,
+    String? description,
+    TaskCategory category,
+    Difficulty? difficulty,
+  ) {
+    final notes = description?.trim();
+    return {
       'title': title,
       'created_at': DateTime.now().millisecondsSinceEpoch,
-    });
+      'description': (notes == null || notes.isEmpty) ? null : notes,
+      'category': category.id,
+      'difficulty': difficulty?.id,
+    };
   }
 
   Future<void> updateTaskTitle(int id, String title) async {
@@ -47,15 +94,26 @@ class TaskRepository {
     int? reminderMinutes,
   ) async {
     final db = await _helper.database;
-    await db.update(
-      'tasks',
-      {
-        'due_at': dueAt?.millisecondsSinceEpoch,
-        'reminder_minutes': dueAt == null ? null : reminderMinutes,
-      },
-      where: 'id = ?',
-      whereArgs: [id],
-    );
+    await db.transaction((txn) async {
+      await txn.update(
+        'tasks',
+        {
+          'due_at': dueAt?.millisecondsSinceEpoch,
+          'reminder_minutes': dueAt == null ? null : reminderMinutes,
+        },
+        where: 'id = ?',
+        whereArgs: [id],
+      );
+      // The personal target may never be later than the official deadline.
+      if (dueAt == null) {
+        await txn.update('tasks', {'target_at': null},
+            where: 'id = ?', whereArgs: [id]);
+      } else {
+        await txn.update('tasks', {'target_at': dueAt.millisecondsSinceEpoch},
+            where: 'id = ? AND target_at > ?',
+            whereArgs: [id, dueAt.millisecondsSinceEpoch]);
+      }
+    });
   }
 
   /// Subtasks are removed automatically (ON DELETE CASCADE).
@@ -94,7 +152,11 @@ class TaskRepository {
 
   // ---- Subtasks ----
 
-  Future<int> insertSubtask(int taskId, String title) async {
+  Future<int> insertSubtask(
+    int taskId,
+    String title, {
+    int? estimatedMinutes,
+  }) async {
     final db = await _helper.database;
     final res = await db.rawQuery(
       'SELECT COALESCE(MAX(position), -1) + 1 AS next '
@@ -107,6 +169,7 @@ class TaskRepository {
       'title': title,
       'is_done': 0,
       'position': next,
+      'estimated_minutes': estimatedMinutes,
     });
   }
 

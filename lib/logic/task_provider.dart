@@ -2,13 +2,46 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../data/models/subtask.dart';
 import '../data/models/task.dart';
+import '../data/models/task_category.dart';
+import '../data/reward_repository.dart';
 import '../data/task_repository.dart';
 import 'due_format.dart';
 import 'notification_service.dart';
 import 'reward_store.dart';
-import 'snooze_rules.dart';
+import 'snooze_planner.dart';
 import 'streak_store.dart';
+
+enum SnoozeOutcomeStatus {
+  success,
+
+  /// This request was already applied (a repeated tap or callback).
+  duplicate,
+
+  /// A rule blocked it. See [SnoozeOutcome.plan].
+  blocked,
+
+  /// The database failed; nothing was saved and no tokens were spent.
+  failed,
+
+  /// Another snooze for the same task is still being saved.
+  busy,
+}
+
+class SnoozeOutcome {
+  const SnoozeOutcome(this.status, {this.plan, this.reminderScheduled = true});
+
+  final SnoozeOutcomeStatus status;
+  final SnoozePlan? plan;
+
+  /// False when the target moved but its reminder could not be scheduled.
+  /// The tokens are NOT refunded or charged again; the reminder is re-armed
+  /// the next time the app starts.
+  final bool reminderScheduled;
+
+  bool get ok => status == SnoozeOutcomeStatus.success;
+}
 
 /// Business Logic Layer: holds app state and coordinates the repository
 /// and the reminder notifications.
@@ -21,6 +54,15 @@ class TaskProvider extends ChangeNotifier {
   final RewardStore _rewards;
   final StreakStore _streaks;
   final NotificationService _notifications;
+
+  /// Notification ids: the official-deadline reminder uses the task id, the
+  /// personal-target reminder uses the task id plus this offset, so the two
+  /// never replace each other.
+  static const int targetReminderIdOffset = 0x20000000;
+  static int targetReminderId(int taskId) => taskId + targetReminderIdOffset;
+
+  /// Tasks with a snooze being saved right now (blocks rapid double taps).
+  final Set<int> _snoozing = {};
 
   List<Task> _tasks = [];
   bool _loading = true;
@@ -78,7 +120,10 @@ class TaskProvider extends ChangeNotifier {
     await load();
     // Re-arm reminders (covers app updates and cleared notification state).
     for (final t in _tasks) {
-      if (!t.isCompleted && t.reminderAt != null) await _applyReminder(t);
+      if (!t.isCompleted) {
+        if (t.reminderAt != null) await _applyReminder(t);
+        if (t.targetAt != null) await _applyTargetReminder(t);
+      }
     }
   }
 
@@ -99,9 +144,29 @@ class TaskProvider extends ChangeNotifier {
     final task = taskById(taskId);
     if (task == null) {
       await _notifications.cancel(taskId);
+      await _notifications.cancel(targetReminderId(taskId));
     } else {
       await _applyReminder(task);
+      await _applyTargetReminder(task);
     }
+  }
+
+  /// Reminder for the personal target. Returns false only when a reminder
+  /// should exist but could not be scheduled on a platform that supports them.
+  Future<bool> _applyTargetReminder(Task task) async {
+    final id = targetReminderId(task.id!);
+    final when = task.targetAt;
+    if (task.isCompleted || when == null || !when.isAfter(DateTime.now())) {
+      await _notifications.cancel(id);
+      return true;
+    }
+    final scheduled = await _notifications.scheduleReminder(
+      id: id,
+      title: task.title,
+      body: 'Your personal target is now. Start with one small step!',
+      when: when,
+    );
+    return scheduled || !_notifications.isSupported;
   }
 
   Future<void> _applyReminder(Task task) async {
@@ -124,8 +189,23 @@ class TaskProvider extends ChangeNotifier {
 
   // ---- Tasks ----
 
-  Future<int> addTask(String title) async {
-    final id = await _repo.insertTask(title.trim());
+  Future<int> addTask(String title) => createTask(title: title);
+
+  /// Creates a task together with any accepted steps, atomically.
+  Future<int> createTask({
+    required String title,
+    String? description,
+    TaskCategory category = TaskCategory.general,
+    Difficulty? difficulty,
+    List<NewSubtask> subtasks = const [],
+  }) async {
+    final id = await _repo.createTaskWithSubtasks(
+      title: title.trim(),
+      description: description,
+      category: category,
+      difficulty: difficulty,
+      subtasks: subtasks,
+    );
     await load();
     return id;
   }
@@ -139,6 +219,7 @@ class TaskProvider extends ChangeNotifier {
   Future<void> deleteTask(int id) async {
     await _repo.deleteTask(id);
     await _notifications.cancel(id);
+    await _notifications.cancel(targetReminderId(id));
     await load();
   }
 
@@ -163,22 +244,73 @@ class TaskProvider extends ChangeNotifier {
     return permitted;
   }
 
-  /// FR6: spends [tokens] snooze tokens to push the deadline back.
-  /// Returns false if the task cannot be snoozed or the balance is too low.
-  Future<bool> snoozeTask(int taskId, int tokens) async {
-    final task = taskById(taskId);
-    if (task == null || task.dueAt == null || task.isCompleted || tokens < 1) {
-      return false;
+  /// Number of reward snoozes this task already has (raises the next cost).
+  Future<int> previousSnoozeCount(int taskId) =>
+      _rewards.previousSnoozeCount(taskId);
+
+  /// Reward snooze: spends tokens and moves the PERSONAL TARGET (never the
+  /// official deadline). [requestId] must be created once per confirmation;
+  /// repeating the same id never spends twice.
+  Future<SnoozeOutcome> rewardSnooze({
+    required int taskId,
+    required int extensionHours,
+    required String requestId,
+  }) async {
+    if (!_snoozing.add(taskId)) {
+      return const SnoozeOutcome(SnoozeOutcomeStatus.busy);
     }
-    final newDue = snoozedDeadline(task.dueAt!, DateTime.now(), tokens);
-    final ok = await _rewards.spendForExtension(
-      taskId: taskId,
-      tokens: tokens,
-      newDueAt: newDue,
-    );
-    await load();
-    await _syncReminder(taskId);
-    return ok;
+    try {
+      final SnoozeResult result;
+      try {
+        result = await _rewards.applyRewardSnooze(
+          taskId: taskId,
+          extensionHours: extensionHours,
+          requestId: requestId,
+        );
+      } catch (e) {
+        debugPrint('Snooze failed: $e');
+        return const SnoozeOutcome(SnoozeOutcomeStatus.failed);
+      }
+      await load();
+      switch (result.status) {
+        case SnoozeStatus.duplicate:
+          return const SnoozeOutcome(SnoozeOutcomeStatus.duplicate);
+        case SnoozeStatus.blocked:
+          return SnoozeOutcome(SnoozeOutcomeStatus.blocked, plan: result.plan);
+        case SnoozeStatus.success:
+          // Tokens are already spent and saved. If the reminder cannot be
+          // scheduled we report that; we never charge again.
+          var reminderOk = true;
+          final task = taskById(taskId);
+          if (task != null) reminderOk = await _applyTargetReminder(task);
+          return SnoozeOutcome(
+            SnoozeOutcomeStatus.success,
+            plan: result.plan,
+            reminderScheduled: reminderOk,
+          );
+      }
+    } finally {
+      _snoozing.remove(taskId);
+    }
+  }
+
+  /// Ordinary (free) change of the personal target. Null clears it.
+  Future<TargetChangeResult> setPersonalTarget(int taskId, DateTime? target) async {
+    try {
+      final result = await _rewards.setManualTarget(
+        taskId: taskId,
+        newTarget: target,
+      );
+      await load();
+      if (result.ok) {
+        final task = taskById(taskId);
+        if (task != null) await _applyTargetReminder(task);
+      }
+      return result;
+    } catch (e) {
+      debugPrint('Setting target failed: $e');
+      return const TargetChangeResult(TargetChangeStatus.failed);
+    }
   }
 
   // ---- Subtasks ----

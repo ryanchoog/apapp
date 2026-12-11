@@ -22,39 +22,93 @@ class RewardStore extends ChangeNotifier {
   }
 
   /// FR9: one token per completed focus session.
-  Future<void> awardFocusSession({
+  ///
+  /// [sessionId] identifies the session, so a repeated callback, a retry or a
+  /// restart cannot award a second token. Returns true if a token was awarded.
+  Future<bool> awardFocusSession({
+    required String sessionId,
     required int? taskId,
-    required int minutes,
+    int? subtaskId,
+    required int plannedSeconds,
+    required int actualSeconds,
+    DateTime? startedAt,
     required DateTime at,
   }) async {
+    var awarded = false;
     try {
-      await _repo.recordFocusSession(
+      awarded = await _repo.finalizeFocusSession(
+        sessionId: sessionId,
         taskId: taskId,
-        minutes: minutes,
+        subtaskId: subtaskId,
+        plannedSeconds: plannedSeconds,
+        actualSeconds: actualSeconds,
+        startedAt: startedAt,
         completedAt: at,
       );
     } catch (e) {
       debugPrint('Could not save focus session: $e');
     }
     await load();
+    return awarded;
   }
 
-  Future<bool> spendForExtension({
-    required int taskId,
-    required int tokens,
-    required DateTime newDueAt,
+  /// Saves a cancelled or expired session (no token).
+  Future<void> recordUnrewardedSession({
+    required String sessionId,
+    required String status,
+    required int? taskId,
+    int? subtaskId,
+    required int plannedSeconds,
+    required int actualSeconds,
+    DateTime? startedAt,
+    required DateTime endedAt,
   }) async {
-    var ok = false;
     try {
-      ok = await _repo.spendTokensToExtend(
+      await _repo.recordUnrewardedSession(
+        sessionId: sessionId,
+        status: status,
         taskId: taskId,
-        tokens: tokens,
-        newDueAt: newDueAt,
+        subtaskId: subtaskId,
+        plannedSeconds: plannedSeconds,
+        actualSeconds: actualSeconds,
+        startedAt: startedAt,
+        endedAt: endedAt,
       );
     } catch (e) {
-      debugPrint('Snooze failed: $e');
+      debugPrint('Could not save $status session: $e');
     }
-    await load();
-    return ok;
   }
+
+  /// Spends tokens for a reward snooze (see [RewardRepository.applyRewardSnooze]).
+  /// Database errors are rethrown after the balance is reloaded.
+  Future<SnoozeResult> applyRewardSnooze({
+    required int taskId,
+    required int extensionHours,
+    required String requestId,
+    DateTime? now,
+  }) async {
+    try {
+      return await _repo.applyRewardSnooze(
+        taskId: taskId,
+        extensionHours: extensionHours,
+        requestId: requestId,
+        now: now ?? DateTime.now(),
+      );
+    } finally {
+      await load();
+    }
+  }
+
+  Future<int> previousSnoozeCount(int taskId) => _repo.previousSnoozeCount(taskId);
+
+  Future<TargetChangeResult> setManualTarget({
+    required int taskId,
+    required DateTime? newTarget,
+    DateTime? now,
+  }) =>
+      _repo.setManualTarget(
+        taskId: taskId,
+        newTarget: newTarget,
+        now: now ?? DateTime.now(),
+      );
 }

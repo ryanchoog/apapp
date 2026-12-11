@@ -62,9 +62,9 @@ void main() {
       expect(e.remaining(at(28)), const Duration(minutes: 2));
     });
 
-    test('focus and break both finished while away', () {
+    test('focus and break both finished while away (within the grace period)', () {
       final e = PomodoroEngine()..startFocus(t0);
-      final events = e.tick(at(60));
+      final events = e.tick(at(40));
       expect(events.map((x) => x.kind), [
         PomodoroEventKind.focusCompleted,
         PomodoroEventKind.breakCompleted,

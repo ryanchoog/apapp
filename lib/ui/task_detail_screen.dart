@@ -3,10 +3,13 @@ import 'package:provider/provider.dart';
 
 import '../data/models/subtask.dart';
 import '../data/models/task.dart';
+import '../data/models/task_category.dart';
+import '../data/reward_repository.dart' show TargetChangeStatus;
 import '../logic/due_format.dart';
 import '../logic/navigation_provider.dart';
+import '../logic/planning/duration_rules.dart';
 import '../logic/reward_store.dart';
-import '../logic/snooze_rules.dart';
+import '../logic/snooze_planner.dart';
 import '../logic/task_provider.dart';
 import 'widgets/deadline_dialog.dart';
 import 'widgets/dialogs.dart';
@@ -77,19 +80,119 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
     final provider = context.read<TaskProvider>();
     final messenger = ScaffoldMessenger.of(context);
     final balance = context.read<RewardStore>().tokens;
+    final previous = await provider.previousSnoozeCount(task.id!);
+    if (!mounted) return;
 
-    final choice = await showSnoozeDialog(context, task: task, balance: balance);
+    final choice = await showSnoozeDialog(
+      context,
+      task: task,
+      balance: balance,
+      previousSnoozes: previous,
+    );
     if (choice == null) return;
     if (choice.goToTimer) {
       _focusOn(task);
       return;
     }
-    final ok = await provider.snoozeTask(task.id!, choice.tokens);
-    messenger.showSnackBar(SnackBar(
-      content: Text(ok
-          ? 'Deadline extended by ${describeExtension(choice.tokens)}.'
-          : 'Could not snooze. Check your token balance.'),
-    ));
+    if (choice.setTarget) {
+      await _editTarget(task);
+      return;
+    }
+    final outcome = await provider.rewardSnooze(
+      taskId: task.id!,
+      extensionHours: choice.extensionHours,
+      requestId: choice.requestId,
+    );
+    final String text;
+    switch (outcome.status) {
+      case SnoozeOutcomeStatus.success:
+        text = outcome.reminderScheduled
+            ? 'Personal target moved by ${choice.extensionHours} h '
+                '(${outcome.plan!.cost} tokens).'
+            : 'Target moved and tokens spent, but the reminder could not be '
+                'scheduled. It will be retried when you reopen the app.';
+      case SnoozeOutcomeStatus.duplicate:
+      case SnoozeOutcomeStatus.busy:
+        text = 'That snooze is already being applied.';
+      case SnoozeOutcomeStatus.blocked:
+        text = describeSnoozeBlock(outcome.plan!.block!);
+      case SnoozeOutcomeStatus.failed:
+        text = 'Could not snooze. Nothing was changed and no tokens were spent.';
+    }
+    messenger.showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  /// Free, ordinary change of the personal target (never costs tokens).
+  Future<void> _editTarget(Task task) async {
+    final provider = context.read<TaskProvider>();
+    final messenger = ScaffoldMessenger.of(context);
+    final due = task.dueAt;
+    if (due == null || task.isCompleted) return;
+    final now = DateTime.now();
+    if (!due.isAfter(now)) {
+      messenger.showSnackBar(const SnackBar(
+        content: Text('The official deadline has passed. Edit the deadline first.'),
+      ));
+      return;
+    }
+
+    if (task.targetAt != null) {
+      final action = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('Personal target'),
+          children: [
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, 'change'),
+              child: const Text('Change target'),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, 'clear'),
+              child: const Text('Remove target'),
+            ),
+          ],
+        ),
+      );
+      if (action == null || !mounted) return;
+      if (action == 'clear') {
+        await provider.setPersonalTarget(task.id!, null);
+        return;
+      }
+    }
+
+    final today = DateTime(now.year, now.month, now.day);
+    final lastDay = DateTime(due.year, due.month, due.day);
+    final initial = task.targetAt ?? due.subtract(const Duration(hours: 2));
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(today)
+          ? today
+          : (initial.isAfter(lastDay) ? lastDay : initial),
+      firstDate: today,
+      lastDate: lastDay,
+      helpText: 'Personal target date',
+    );
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+      helpText: 'Personal target time',
+    );
+    if (time == null || !mounted) return;
+    final target = DateTime(date.year, date.month, date.day, time.hour, time.minute);
+    if (!target.isAfter(DateTime.now())) {
+      messenger.showSnackBar(
+          const SnackBar(content: Text('Please choose a time in the future.')));
+      return;
+    }
+    final result = await provider.setPersonalTarget(task.id!, target);
+    if (!result.ok) {
+      messenger.showSnackBar(SnackBar(
+        content: Text(result.status == TargetChangeStatus.failed
+            ? 'Could not save the target.'
+            : 'Your target cannot be later than the official deadline.'),
+      ));
+    }
   }
 
   Future<void> _editDeadline(Task task) async {
@@ -153,8 +256,11 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       ),
       body: Column(
         children: [
+          _TaskInfo(task: task),
           _ProgressHeader(task: task),
           _DeadlineTile(task: task, onTap: () => _editDeadline(task)),
+          if (task.dueAt != null && !task.isCompleted)
+            _TargetTile(task: task, onTap: () => _editTarget(task)),
           if (task.dueAt != null && !task.isCompleted)
             Align(
               alignment: Alignment.centerLeft,
@@ -164,7 +270,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
                   onPressed: () => _snooze(task),
                   icon: const Icon(Icons.snooze, size: 18),
                   label: Text(
-                    'Snooze deadline (${context.watch<RewardStore>().tokens} tokens)',
+                    'Snooze target (${context.watch<RewardStore>().tokens} tokens)',
                   ),
                 ),
               ),
@@ -227,6 +333,9 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
               decoration: s.isDone ? TextDecoration.lineThrough : null,
             ),
           ),
+          subtitle: s.estimatedMinutes == null
+              ? null
+              : Text('About ${formatMinutes(s.estimatedMinutes!)}'),
           onTap: () => provider.setSubtaskDone(task.id!, s.id!, !s.isDone),
           trailing: PopupMenuButton<String>(
             onSelected: (v) {
@@ -340,7 +449,7 @@ class _DeadlineTile extends StatelessWidget {
     String title;
     String? subtitle;
     if (due == null) {
-      title = 'Set a deadline';
+      title = 'Set the official deadline';
     } else {
       final time = loc.formatTimeOfDay(TimeOfDay.fromDateTime(due));
       title = '${loc.formatMediumDate(due)}, $time';
@@ -359,6 +468,93 @@ class _DeadlineTile extends StatelessWidget {
       subtitle: subtitle == null ? null : Text(subtitle, style: TextStyle(color: color)),
       trailing: const Icon(Icons.chevron_right),
       onTap: onTap,
+    );
+  }
+}
+
+/// The student's own target, shown under the official deadline.
+class _TargetTile extends StatelessWidget {
+  const _TargetTile({required this.task, required this.onTap});
+
+  final Task task;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final loc = MaterialLocalizations.of(context);
+    final target = task.targetAt;
+    final due = task.dueAt!;
+    String title;
+    String? subtitle;
+    if (target == null) {
+      title = 'Set a personal target (optional)';
+      subtitle = 'Aim to finish before the official deadline';
+    } else {
+      title = 'Target: ${loc.formatMediumDate(target)}, '
+          '${loc.formatTimeOfDay(TimeOfDay.fromDateTime(target))}';
+      final buffer = due.difference(target);
+      subtitle = '${formatBuffer(buffer)} before the official deadline';
+    }
+    return ListTile(
+      dense: true,
+      leading: const Icon(Icons.flag_outlined),
+      title: Text(title),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: onTap,
+    );
+  }
+}
+
+/// Category, difficulty and notes entered when the task was created.
+/// Shows nothing for plain tasks, so older tasks look exactly as before.
+class _TaskInfo extends StatelessWidget {
+  const _TaskInfo({required this.task});
+
+  final Task task;
+
+  @override
+  Widget build(BuildContext context) {
+    final notes = task.description;
+    final hasNotes = notes != null && notes.isNotEmpty;
+    final hasCategory = task.category != TaskCategory.general;
+    final difficulty = task.difficulty;
+    if (!hasNotes && !hasCategory && difficulty == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (hasCategory || difficulty != null)
+            Wrap(
+              spacing: 8,
+              children: [
+                if (hasCategory)
+                  Chip(
+                    label: Text(task.category.label),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                if (difficulty != null)
+                  Chip(
+                    label: Text('${difficulty.label} difficulty'),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
+          if (hasNotes)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                notes,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
