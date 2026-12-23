@@ -1,6 +1,4 @@
-# Anti-Procrastination App - MVP (Iteration 1)
-
-Implements FR1, FR2, FR3, FR13, FR14, FR15, FR16, plus the per-task progress bar (FR10).
+# Anti-Procrastination App
 
 ## Setup
 
@@ -23,11 +21,3 @@ Implements FR1, FR2, FR3, FR13, FR14, FR15, FR16, plus the per-task progress bar
 5. Run:
 
        flutter run -d chrome      # or: flutter run   (phone / emulator / Windows)
-
-## Structure
-
-    lib/data/    database_helper.dart (schema), task_repository.dart (SQL), models/
-    lib/logic/   task_provider.dart (state + rules, e.g. auto-complete a task when all steps are done)
-    lib/ui/      home, create task, task detail (breakdown) screens
-
-Next iteration plugs into `lib/logic/` and the schema version in `database_helper.dart`.
