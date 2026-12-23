@@ -10,6 +10,7 @@ import '../logic/navigation_provider.dart';
 import '../logic/planning/duration_rules.dart';
 import '../logic/reward_store.dart';
 import '../logic/snooze_planner.dart';
+import '../logic/target_presets.dart';
 import '../logic/task_provider.dart';
 import 'widgets/deadline_dialog.dart';
 import 'widgets/dialogs.dart';
@@ -123,6 +124,7 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
   }
 
   /// Free, ordinary change of the personal target (never costs tokens).
+  /// The student picks a ready-made time, or chooses their own date and time.
   Future<void> _editTarget(Task task) async {
     final provider = context.read<TaskProvider>();
     final messenger = ScaffoldMessenger.of(context);
@@ -136,51 +138,21 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
       return;
     }
 
-    if (task.targetAt != null) {
-      final action = await showDialog<String>(
-        context: context,
-        builder: (ctx) => SimpleDialog(
-          title: const Text('Personal target'),
-          children: [
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, 'change'),
-              child: const Text('Change target'),
-            ),
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, 'clear'),
-              child: const Text('Remove target'),
-            ),
-          ],
-        ),
-      );
-      if (action == null || !mounted) return;
-      if (action == 'clear') {
-        await provider.setPersonalTarget(task.id!, null);
-        return;
-      }
+    final pick = await _showTargetSheet(task, now, due);
+    if (pick == null || !mounted) return;
+
+    DateTime? target;
+    if (pick.clear) {
+      await provider.setPersonalTarget(task.id!, null);
+      return;
+    } else if (pick.custom) {
+      target = await _pickCustomTarget(task, now, due);
+      if (target == null || !mounted) return;
+    } else {
+      target = pick.time;
     }
 
-    final today = DateTime(now.year, now.month, now.day);
-    final lastDay = DateTime(due.year, due.month, due.day);
-    final initial = task.targetAt ?? due.subtract(const Duration(hours: 2));
-    final date = await showDatePicker(
-      context: context,
-      initialDate: initial.isBefore(today)
-          ? today
-          : (initial.isAfter(lastDay) ? lastDay : initial),
-      firstDate: today,
-      lastDate: lastDay,
-      helpText: 'Personal target date',
-    );
-    if (date == null || !mounted) return;
-    final time = await showTimePicker(
-      context: context,
-      initialTime: TimeOfDay.fromDateTime(initial),
-      helpText: 'Personal target time',
-    );
-    if (time == null || !mounted) return;
-    final target = DateTime(date.year, date.month, date.day, time.hour, time.minute);
-    if (!target.isAfter(DateTime.now())) {
+    if (!target!.isAfter(DateTime.now())) {
       messenger.showSnackBar(
           const SnackBar(content: Text('Please choose a time in the future.')));
       return;
@@ -193,6 +165,92 @@ class _TaskDetailScreenState extends State<TaskDetailScreen> {
             : 'Your target cannot be later than the official deadline.'),
       ));
     }
+  }
+
+  /// Bottom sheet with the preset times, "pick your own" and "remove".
+  Future<_TargetPick?> _showTargetSheet(Task task, DateTime now, DateTime due) {
+    final presets = targetPresets(now: now, deadline: due);
+    final loc = MaterialLocalizations.of(context);
+    String when(DateTime t) =>
+        '${loc.formatMediumDate(t)}, ${loc.formatTimeOfDay(TimeOfDay.fromDateTime(t))}';
+
+    return showModalBottomSheet<_TargetPick>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 4),
+                child: Text('Set your personal target',
+                    style: Theme.of(ctx).textTheme.titleMedium),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                child: Text(
+                  'When would you like to finish? Official deadline: ${when(due)}',
+                  style: Theme.of(ctx).textTheme.bodySmall,
+                ),
+              ),
+              if (presets.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                  child: Text(
+                    'The deadline is less than a day away, so pick your own time.',
+                    style: Theme.of(ctx).textTheme.bodyMedium,
+                  ),
+                ),
+              for (final p in presets)
+                ListTile(
+                  leading: const Icon(Icons.flag_outlined),
+                  title: Text(presetLabel(p.kind)),
+                  subtitle: Text(when(p.time)),
+                  onTap: () => Navigator.pop(ctx, _TargetPick(time: p.time)),
+                ),
+              ListTile(
+                leading: const Icon(Icons.edit_calendar_outlined),
+                title: const Text('Pick date and time...'),
+                onTap: () => Navigator.pop(ctx, const _TargetPick(custom: true)),
+              ),
+              if (task.targetAt != null)
+                ListTile(
+                  leading: Icon(Icons.close, color: Theme.of(ctx).colorScheme.error),
+                  title: const Text('Remove target'),
+                  onTap: () => Navigator.pop(ctx, const _TargetPick(clear: true)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// The manual way: a date picker, then a time picker.
+  Future<DateTime?> _pickCustomTarget(Task task, DateTime now, DateTime due) async {
+    final today = DateTime(now.year, now.month, now.day);
+    final lastDay = DateTime(due.year, due.month, due.day);
+    final initial = task.targetAt ?? due.subtract(const Duration(hours: 2));
+    final date = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(today)
+          ? today
+          : (initial.isAfter(lastDay) ? lastDay : initial),
+      firstDate: today,
+      lastDate: lastDay,
+      helpText: 'Personal target date',
+    );
+    if (date == null || !mounted) return null;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(initial),
+      helpText: 'Personal target time',
+    );
+    if (time == null) return null;
+    return DateTime(date.year, date.month, date.day, time.hour, time.minute);
   }
 
   Future<void> _editDeadline(Task task) async {
@@ -557,4 +615,18 @@ class _TaskInfo extends StatelessWidget {
       ),
     );
   }
+}
+
+/// What the student chose in the target sheet.
+class _TargetPick {
+  const _TargetPick({this.time, this.custom = false, this.clear = false});
+
+  /// A ready-made time.
+  final DateTime? time;
+
+  /// "Pick date and time..."
+  final bool custom;
+
+  /// "Remove target"
+  final bool clear;
 }

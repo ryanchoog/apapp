@@ -5,7 +5,9 @@ import '../logic/reward_store.dart';
 import '../logic/streak_store.dart';
 import '../logic/task_provider.dart';
 import 'create_task_screen.dart';
+import 'widgets/recommendation_card.dart';
 import 'widgets/task_card.dart';
+import 'widgets/theme_menu.dart';
 
 class HomeScreen extends StatelessWidget {
   const HomeScreen({super.key});
@@ -18,6 +20,7 @@ class HomeScreen extends StatelessWidget {
       appBar: AppBar(
         title: const Text('My Tasks'),
         actions: [
+          const ThemeMenu(),
           Consumer<StreakStore>(
             builder: (_, streaks, __) => Padding(
               padding: const EdgeInsets.only(right: 12),
@@ -78,6 +81,7 @@ class HomeScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: 96),
       children: [
+        const RecommendationCard(),
         if (active.isNotEmpty) const _SectionHeader('Active'),
         for (final t in active) TaskCard(key: ValueKey('task-${t.id}'), task: t),
         if (done.isNotEmpty) const _SectionHeader('Completed'),

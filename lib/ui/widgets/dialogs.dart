@@ -7,33 +7,67 @@ Future<String?> promptText(
   String initial = '',
   String hint = '',
 }) async {
-  final controller = TextEditingController(text: initial);
   final result = await showDialog<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
+    builder: (_) => _PromptDialog(title: title, initial: initial, hint: hint),
+  );
+  if (result == null || result.isEmpty) return null;
+  return result;
+}
+
+/// The dialog owns its text controller and disposes it only when the dialog
+/// has fully left the screen. (Disposing it right after the dialog returns,
+/// while it is still animating closed, crashes with a red error screen.)
+class _PromptDialog extends StatefulWidget {
+  const _PromptDialog({
+    required this.title,
+    required this.initial,
+    required this.hint,
+  });
+
+  final String title;
+  final String initial;
+  final String hint;
+
+  @override
+  State<_PromptDialog> createState() => _PromptDialogState();
+}
+
+class _PromptDialogState extends State<_PromptDialog> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _save() => Navigator.pop(context, _controller.text.trim());
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
       content: TextField(
-        controller: controller,
+        controller: _controller,
         autofocus: true,
         textCapitalization: TextCapitalization.sentences,
-        decoration: InputDecoration(hintText: hint),
-        onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+        decoration: InputDecoration(hintText: widget.hint),
+        onSubmitted: (_) => _save(),
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(ctx),
+          onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () => Navigator.pop(ctx, controller.text.trim()),
+          onPressed: _save,
           child: const Text('Save'),
         ),
       ],
-    ),
-  );
-  controller.dispose();
-  if (result == null || result.isEmpty) return null;
-  return result;
+    );
+  }
 }
 
 Future<bool> confirmDelete(

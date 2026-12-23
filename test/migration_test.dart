@@ -31,9 +31,10 @@ void main() {
         onCreate: (db, v) => createSchema(db),
       ),
     );
-    expect(databaseVersion, 7);
+    expect(databaseVersion, 8);
     expect(await _columns(db, 'tasks'),
-        containsAll(['description', 'category', 'difficulty', 'due_at', 'target_at']));
+        containsAll(['description', 'category', 'difficulty', 'due_at', 'target_at',
+          'first_started_at', 'start_source']));
     expect(await _columns(db, 'subtasks'), contains('estimated_minutes'));
     expect(
         await _columns(db, 'pomodoro_sessions'),
@@ -118,6 +119,10 @@ void main() {
       expect(session['status'], 'completed');
       expect(session['actual_seconds'], isNull);
       expect(await db.query('active_timer'), isEmpty);
+
+      // Iteration 7: existing tasks are "not started" as far as we know.
+      expect(row['first_started_at'], isNull);
+      expect(row['start_source'], isNull);
       await db.close();
     } finally {
       dir.deleteSync(recursive: true);

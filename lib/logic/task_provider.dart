@@ -313,6 +313,17 @@ class TaskProvider extends ChangeNotifier {
     }
   }
 
+  /// Records that the student started working on [taskId] (first time only).
+  /// Sources: 'focus', 'start_working', 'subtask'.
+  Future<void> markStarted(int taskId, String source) async {
+    try {
+      final changed = await _repo.markTaskStarted(taskId, source, DateTime.now());
+      if (changed) await load();
+    } catch (e) {
+      debugPrint('Could not record task start: $e');
+    }
+  }
+
   // ---- Subtasks ----
 
   Future<void> addSubtask(int taskId, String title) async {
@@ -329,7 +340,10 @@ class TaskProvider extends ChangeNotifier {
 
   Future<void> setSubtaskDone(int taskId, int subtaskId, bool done) async {
     await _repo.setSubtaskDone(subtaskId, done);
-    if (done) await _streaks.recordActivity();
+    if (done) {
+      await _streaks.recordActivity();
+      await _repo.markTaskStarted(taskId, 'subtask', DateTime.now());
+    }
     await _repo.syncTaskCompletion(taskId);
     await load();
     await _syncReminder(taskId);

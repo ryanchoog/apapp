@@ -27,7 +27,9 @@ class PomodoroProvider extends ChangeNotifier with WidgetsBindingObserver {
     PomodoroStateRepository? stateRepository,
     DateTime Function()? clock,
     bool autoTick = true,
-  })  : _notifications = notifications ?? NotificationService.instance,
+    Future<void> Function(int taskId)? onTaskStarted,
+  })  : _onTaskStarted = onTaskStarted,
+        _notifications = notifications ?? NotificationService.instance,
         _state = stateRepository ?? PomodoroStateRepository(),
         _clock = clock ?? DateTime.now,
         _autoTick = autoTick;
@@ -38,6 +40,10 @@ class PomodoroProvider extends ChangeNotifier with WidgetsBindingObserver {
   final PomodoroStateRepository _state;
   final DateTime Function() _clock;
   final bool _autoTick;
+
+  /// Called when a focus session linked to a task starts, so the task can be
+  /// marked as "started".
+  final Future<void> Function(int taskId)? _onTaskStarted;
   final PomodoroEngine _engine = PomodoroEngine();
 
   // Reserved notification ids (task reminders use the task id).
@@ -147,6 +153,13 @@ class PomodoroProvider extends ChangeNotifier with WidgetsBindingObserver {
     notifyListeners();
     await _persist();
     await _streaks.recordActivity();
+    if (taskId != null) {
+      try {
+        await _onTaskStarted?.call(taskId);
+      } catch (e) {
+        debugPrint('Could not record task start: $e');
+      }
+    }
     if (!_permissionAsked && _notifications.isSupported) {
       _permissionAsked = true;
       final granted = await _notifications.requestPermission();
@@ -242,8 +255,7 @@ class PomodoroProvider extends ChangeNotifier with WidgetsBindingObserver {
           );
           if (awarded) earned++;
         case PomodoroEventKind.focusCancelled:
-          if (e.actualSeconds >= minRecordedCancelSeconds &&
-              e.sessionId != null) {
+          if (e.actualSeconds >= minRecordedCancelSeconds && e.sessionId != null) {
             await _rewards.recordUnrewardedSession(
               sessionId: e.sessionId!,
               status: 'cancelled',
@@ -274,8 +286,7 @@ class PomodoroProvider extends ChangeNotifier with WidgetsBindingObserver {
       }
     }
     if (earned > 0) {
-      final tokenText =
-          earned == 1 ? '+1 snooze token' : '+$earned snooze tokens';
+      final tokenText = earned == 1 ? '+1 snooze token' : '+$earned snooze tokens';
       final next = _engine.phase == PomodoroPhase.longBreak
           ? ' Long break time!'
           : _engine.phase == PomodoroPhase.shortBreak
@@ -322,8 +333,7 @@ class PomodoroProvider extends ChangeNotifier with WidgetsBindingObserver {
     if (ends == null) return; // idle or paused: nothing should fire
     final now = _clock();
 
-    Future<void> schedule(
-        int id, String title, String body, DateTime when) async {
+    Future<void> schedule(int id, String title, String body, DateTime when) async {
       if (when.isAfter(now)) {
         await _notifications.scheduleReminder(
           id: id,

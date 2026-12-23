@@ -2,7 +2,7 @@
 ///
 /// A "day" is a local calendar day, stored as a whole number of days since
 /// 1970-01-01 so that adding 1 always means "the next day".
-
+///
 /// Whole days since 1970-01-01 for the local calendar date of [d].
 int epochDayOf(DateTime d) =>
     DateTime.utc(d.year, d.month, d.day).millisecondsSinceEpoch ~/

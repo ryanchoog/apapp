@@ -116,6 +116,19 @@ class TaskRepository {
     });
   }
 
+  /// Records the first time the student started working on a task. Only the
+  /// first call counts; later calls change nothing. Returns true if this call
+  /// recorded the start.
+  Future<bool> markTaskStarted(int id, String source, DateTime at) async {
+    final db = await _helper.database;
+    final changed = await db.rawUpdate(
+      'UPDATE tasks SET first_started_at = ?, start_source = ? '
+      'WHERE id = ? AND first_started_at IS NULL',
+      [at.millisecondsSinceEpoch, source, id],
+    );
+    return changed > 0;
+  }
+
   /// Subtasks are removed automatically (ON DELETE CASCADE).
   Future<void> deleteTask(int id) async {
     final db = await _helper.database;

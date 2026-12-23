@@ -6,8 +6,8 @@ import 'package:sqflite/sqflite.dart';
 /// token balance, 4 activity days (streaks), 5 task category, description,
 /// difficulty and subtask duration estimates, 6 personal target, snooze
 /// history and token transaction history, 7 persistent Pomodoro timer state
-/// and richer focus-session records.
-const int databaseVersion = 7;
+/// and richer focus-session records, 8 task initiation tracking.
+const int databaseVersion = 8;
 
 Future<void> configureDatabase(Database db) =>
     db.execute('PRAGMA foreign_keys = ON');
@@ -25,7 +25,9 @@ Future<void> createSchema(Database db) async {
       description      TEXT,
       category         TEXT    NOT NULL DEFAULT 'general',
       difficulty       TEXT,
-      target_at        INTEGER
+      target_at        INTEGER,
+      first_started_at INTEGER,
+      start_source     TEXT
     )
   ''');
   await db.execute('''
@@ -86,6 +88,12 @@ Future<void> migrateSchema(Database db, int oldVersion, int newVersion) async {
   if (oldVersion < 7) {
     // Existing sessions keep status 'completed'; their new columns are NULL.
     await _upgradePomodoroTables(db);
+  }
+  if (oldVersion < 8) {
+    // When the student first started working on a task, and how. Existing
+    // tasks stay NULL: the real start time is unknown and is not invented.
+    await db.execute('ALTER TABLE tasks ADD COLUMN first_started_at INTEGER');
+    await db.execute('ALTER TABLE tasks ADD COLUMN start_source TEXT');
   }
 }
 

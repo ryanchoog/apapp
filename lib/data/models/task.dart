@@ -15,6 +15,13 @@ class Task {
   /// means no separate target has been set.
   final DateTime? targetAt;
 
+  /// When the student first started working on this task (null = not yet, or
+  /// unknown for tasks created before initiation tracking existed).
+  final DateTime? startedAt;
+
+  /// How it was started: 'focus', 'start_working' or 'subtask'.
+  final String? startSource;
+
   /// Minutes before [dueAt] to notify (0 = at the deadline). Null = no reminder.
   final int? reminderMinutes;
 
@@ -33,6 +40,8 @@ class Task {
     this.completedAt,
     this.dueAt,
     this.targetAt,
+    this.startedAt,
+    this.startSource,
     this.reminderMinutes,
     this.description,
     this.category = TaskCategory.general,
@@ -73,6 +82,8 @@ class Task {
       completedAt: ts(map['completed_at']),
       dueAt: ts(map['due_at']),
       targetAt: ts(map['target_at']),
+      startedAt: ts(map['first_started_at']),
+      startSource: map['start_source'] as String?,
       reminderMinutes: map['reminder_minutes'] as int?,
       description: map['description'] as String?,
       category: TaskCategory.fromId(map['category'] as String?),

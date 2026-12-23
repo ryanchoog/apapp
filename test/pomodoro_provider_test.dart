@@ -2,7 +2,7 @@
 // exactly-once rewards, notifications). Use an injected clock and in-memory
 // databases; "restarting the app" means building a new provider on the same
 // database.
-import 'dart:async';
+
 
 import 'package:anti_procrastination/data/activity_repository.dart';
 import 'package:anti_procrastination/data/database_helper.dart';
@@ -32,6 +32,7 @@ void main() {
   late FakeNotifications notes;
   late PomodoroStateRepository stateRepo;
   final providers = <PomodoroProvider>[];
+  final startedTasks = <int>[];
 
   DateTime plus(int minutes, [int seconds = 0]) =>
       t0.add(Duration(minutes: minutes, seconds: seconds));
@@ -45,6 +46,7 @@ void main() {
       stateRepository: stateRepo,
       clock: () => now,
       autoTick: false,
+      onTaskStarted: (id) async => startedTasks.add(id),
     );
     providers.add(p);
     return p;
@@ -52,6 +54,7 @@ void main() {
 
   setUp(() async {
     now = t0;
+    startedTasks.clear();
     helper = DatabaseHelper.withOpener(() => databaseFactory.openDatabase(
           inMemoryDatabasePath,
           options: OpenDatabaseOptions(
@@ -95,6 +98,15 @@ void main() {
       expect(p2.isPaused, isFalse);
       expect(p2.remaining, const Duration(minutes: 15));
       expect(await tokens(), 0);
+    });
+
+    test('a session linked to a task marks that task as started', () async {
+      final p = makeProvider();
+      await p.startFocus();
+      expect(startedTasks, isEmpty);
+      await p.stopFocus();
+      await p.startFocus(taskId: 7);
+      expect(startedTasks, [7]);
     });
 
     test('a paused session is restored paused, with its remaining time', () async {
